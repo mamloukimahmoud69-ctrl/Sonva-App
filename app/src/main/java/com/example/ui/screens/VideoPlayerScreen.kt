@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.util.Rational
 import android.view.LayoutInflater
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.annotation.RequiresApi
@@ -92,12 +93,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.boundsInWindow
@@ -486,6 +487,7 @@ fun VideoPlayerScreen(
           keepScreenOn = true
           this.resizeMode = resizeOption.resizeMode
           player = activePlayer
+          applyVideoSurfaceTransform(this, effectiveScaleX, zoomScale)
         }
       },
       update = { view ->
@@ -495,12 +497,15 @@ fun VideoPlayerScreen(
         if (view.resizeMode != resizeOption.resizeMode) {
           view.resizeMode = resizeOption.resizeMode
         }
+        applyVideoSurfaceTransform(view, effectiveScaleX, zoomScale)
       },
       onRelease = { view ->
+        applyVideoSurfaceTransform(view, 1f, 1f)
         view.player = null
       },
       modifier = Modifier
         .fillMaxSize()
+        .clipToBounds()
         .onGloballyPositioned { coords ->
           val b = coords.boundsInWindow()
           val left = b.left.roundToInt()
@@ -513,10 +518,6 @@ fun VideoPlayerScreen(
               videoSourceRect = nextRect
             }
           }
-        }
-        .graphicsLayer {
-          scaleX = effectiveScaleX
-          scaleY = zoomScale
         },
     )
 
@@ -1504,4 +1505,27 @@ private fun VideoBufferedSeekBar(
     },
     modifier = modifier.heightIn(min = 48.dp),
   )
+}
+
+@OptIn(UnstableApi::class)
+internal fun applyVideoSurfaceTransform(
+  playerView: PlayerView,
+  scaleX: Float,
+  scaleY: Float,
+) {
+  playerView.clipChildren = true
+  playerView.clipToPadding = true
+  if (playerView.scaleX != 1f) playerView.scaleX = 1f
+  if (playerView.scaleY != 1f) playerView.scaleY = 1f
+  playerView.subtitleView?.let { subtitleView ->
+    if (subtitleView.scaleX != 1f) subtitleView.scaleX = 1f
+    if (subtitleView.scaleY != 1f) subtitleView.scaleY = 1f
+  }
+  val surfaceView = playerView.videoSurfaceView ?: return
+  (surfaceView.parent as? ViewGroup)?.let { parent ->
+    parent.clipChildren = true
+    parent.clipToPadding = true
+  }
+  if (surfaceView.scaleX != scaleX) surfaceView.scaleX = scaleX
+  if (surfaceView.scaleY != scaleY) surfaceView.scaleY = scaleY
 }

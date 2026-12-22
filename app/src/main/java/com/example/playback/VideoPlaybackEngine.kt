@@ -27,6 +27,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.playback.events.SonvaDomainEvent
 import com.example.playback.events.SonvaEventBus
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 
 @Immutable
 data class VideoAudioTrackOption(
@@ -133,6 +135,13 @@ object VideoPlaybackEngine {
   private var loudnessEnhancer: LoudnessEnhancer? = null
   private var loudnessSessionId: Int = unsetAudioSessionId()
   private var externalSubtitleConfigs: List<MediaItem.SubtitleConfiguration> = emptyList()
+  private var externalSubtitleTempFiles: List<File> = emptyList()
+  private val externalSubtitleSeq = AtomicLong(0L)
+  private var pendingExternalSubtitleId: String? = null
+  private var pendingExternalSubtitleLabel: String? = null
+  private var pendingSubtitleLoadJob: Job? = null
+
+  internal var subtitleIoDispatcher: CoroutineDispatcher = Dispatchers.IO
 
   private var cachedAudioTracks: List<VideoAudioTrackOption> = emptyList()
   private var cachedSubtitleTracks: List<VideoSubtitleTrackOption> = emptyList()
@@ -627,6 +636,7 @@ object VideoPlaybackEngine {
     preservePosition: Boolean,
     explicitSeekMs: Long? = null,
     isHiddenVault: Boolean = isHiddenVideoId(video.id),
+    autoPlay: Boolean = true,
   ) {
     pendingPlaybackPrepareJob?.cancel()
     pendingPlaybackPrepareJob = null
@@ -641,7 +651,7 @@ object VideoPlaybackEngine {
     lastErrorMessage = null
     triedFileFallback = false
     if (!preservePosition) {
-      externalSubtitleConfigs = emptyList()
+      cancelAndClearExternalSubtitles()
       cachedAudioTracks = emptyList()
       cachedSubtitleTracks = emptyList()
       cachedMediaDetails = null
@@ -649,9 +659,18 @@ object VideoPlaybackEngine {
       abLoopEndMs = null
       speedBeforeTemporaryBoost = null
     }
-    MediaEngineHolder.pause(isForcedExternal = true)
+    if (autoPlay) {
+      MediaEngineHolder.pause(isForcedExternal = true)
+    }
 
     val p = getOrCreatePlayer(ctx)
+    if (!preservePosition) {
+      p.trackSelectionParameters = p.trackSelectionParameters
+        .buildUpon()
+        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        .build()
+    }
     val uri = when {
       video.uri.isNotBlank() -> Uri.parse(video.uri)
       !video.path.isNullOrBlank() && File(video.path).exists() -> {
@@ -681,9 +700,9 @@ object VideoPlaybackEngine {
       p.setMediaItem(mediaItem, startPosMs)
       p.setPlaybackSpeed(currentSpeed)
       p.repeatMode = if (repeatOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+      p.playWhenReady = autoPlay
       p.prepare()
-      p.playWhenReady = true
-      if (backgroundPlayEnabled && !isHiddenVault) {
+      if (autoPlay && backgroundPlayEnabled && !isHiddenVault) {
         ensureServiceStarted(ctx)
       }
       emitState()
@@ -716,8 +735,8 @@ object VideoPlaybackEngine {
       if (restoredPosMs > 0L) {
         p.seekTo(restoredPosMs)
       }
-      p.playWhenReady = true
-      if (backgroundPlayEnabled && !isHiddenVault) {
+      p.playWhenReady = autoPlay
+      if (autoPlay && backgroundPlayEnabled && !isHiddenVault) {
         ensureServiceStarted(ctx)
       }
       emitState()
@@ -957,6 +976,8 @@ object VideoPlaybackEngine {
     val groups = p.currentTracks.groups
     val target = groups.getOrNull(groupIndex) ?: return
     if (target.type != C.TRACK_TYPE_TEXT) return
+    pendingExternalSubtitleId = null
+    pendingExternalSubtitleLabel = null
     subtitlesDisabled = false
     p.trackSelectionParameters = p.trackSelectionParameters
       .buildUpon()
@@ -968,6 +989,8 @@ object VideoPlaybackEngine {
   }
 
   fun disableSubtitles() {
+    pendingExternalSubtitleId = null
+    pendingExternalSubtitleLabel = null
     subtitlesDisabled = true
     val p = player
     if (p != null) {
@@ -985,26 +1008,106 @@ object VideoPlaybackEngine {
     val ctx = context.applicationContext
     val video = currentVideoItem ?: return
     val p = player ?: return
+    val expectedPrepGen = preparationGeneration
     val fileName = resolveSubtitleDisplayName(ctx, subtitleUri)
-    val mime = resolveSubtitleMimeType(fileName, ctx.contentResolver.getType(subtitleUri))
-    val subConfig = MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+    val contentMime = ctx.contentResolver.getType(subtitleUri)
+    val mime = resolveSubtitleMimeType(fileName, contentMime)
+    val subId = "sonva_ext_sub_${externalSubtitleSeq.incrementAndGet()}"
+
+    pendingSubtitleLoadJob?.cancel()
+    pendingSubtitleLoadJob = mainScope.launch {
+      val prepared = withContext(subtitleIoDispatcher) {
+        SubtitleEncodingHelper.resolvePlayableSubtitle(
+          context = ctx,
+          sourceUri = subtitleUri,
+          fileName = fileName,
+          cacheKeySeed = "${video.id}|$subId|$subtitleUri",
+        )
+      }
+      if (preparationGeneration != expectedPrepGen || currentVideoItem?.id != video.id || player !== p) {
+        prepared.transcodedTempFile?.let { SubtitleEncodingHelper.cleanupTempFiles(listOf(it)) }
+        return@launch
+      }
+      attachPreparedExternalSubtitle(
+        ctx = ctx,
+        video = video,
+        p = p,
+        subId = subId,
+        fileName = fileName,
+        mime = mime,
+        prepared = prepared,
+      )
+    }
+  }
+
+  private fun attachPreparedExternalSubtitle(
+    ctx: Context,
+    video: VideoItem,
+    p: ExoPlayer,
+    subId: String,
+    fileName: String,
+    mime: String,
+    prepared: PreparedExternalSubtitle,
+  ) {
+    val subConfig = MediaItem.SubtitleConfiguration.Builder(prepared.uri)
+      .setId(subId)
       .setMimeType(mime)
-      .setLanguage("und")
+      .setLanguage(prepared.language)
       .setLabel(fileName)
       .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
       .build()
 
-    externalSubtitleConfigs = externalSubtitleConfigs + subConfig
+    prepared.transcodedTempFile?.let { tempFile ->
+      externalSubtitleTempFiles = externalSubtitleTempFiles + tempFile
+    }
+    externalSubtitleConfigs = buildUpdatedExternalSubtitleConfigs(externalSubtitleConfigs, subConfig)
+    pendingExternalSubtitleId = subId
+    pendingExternalSubtitleLabel = fileName
     subtitlesDisabled = false
     p.trackSelectionParameters = p.trackSelectionParameters
       .buildUpon()
+      .clearOverridesOfType(C.TRACK_TYPE_TEXT)
       .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
       .build()
     val resumePos = p.currentPosition.coerceAtLeast(0L)
     val wasPlaying = p.isPlaying || p.playWhenReady
-    prepareVideoInternal(ctx, video, preservePosition = true, explicitSeekMs = resumePos)
-    player?.playWhenReady = wasPlaying
-    emitState()
+    prepareVideoInternal(
+      ctx = ctx,
+      video = video,
+      preservePosition = true,
+      explicitSeekMs = resumePos,
+      autoPlay = wasPlaying,
+    )
+  }
+
+  private fun cancelAndClearExternalSubtitles() {
+    pendingSubtitleLoadJob?.cancel()
+    pendingSubtitleLoadJob = null
+    pendingExternalSubtitleId = null
+    pendingExternalSubtitleLabel = null
+    externalSubtitleConfigs = emptyList()
+    if (externalSubtitleTempFiles.isNotEmpty()) {
+      SubtitleEncodingHelper.cleanupTempFiles(externalSubtitleTempFiles)
+      externalSubtitleTempFiles = emptyList()
+    }
+  }
+
+  internal fun buildUpdatedExternalSubtitleConfigs(
+    existing: List<MediaItem.SubtitleConfiguration>,
+    newConfig: MediaItem.SubtitleConfiguration,
+  ): List<MediaItem.SubtitleConfiguration> =
+    existing.map { old ->
+      old.buildUpon().setSelectionFlags(0).build()
+    } + newConfig
+
+  internal fun getExternalSubtitleConfigsForTesting(): List<MediaItem.SubtitleConfiguration> =
+    externalSubtitleConfigs
+
+  internal fun getPendingExternalSubtitleIdForTesting(): String? =
+    pendingExternalSubtitleId
+
+  internal suspend fun awaitPendingSubtitleLoadForTesting() {
+    pendingSubtitleLoadJob?.join()
   }
 
   fun setAbLoopPointA(posMs: Long = (player?.currentPosition ?: 0L)) {
@@ -1078,7 +1181,7 @@ object VideoPlaybackEngine {
     currentSessionHiddenVault = false
     abLoopStartMs = null
     abLoopEndMs = null
-    externalSubtitleConfigs = emptyList()
+    cancelAndClearExternalSubtitles()
     cachedAudioTracks = emptyList()
     cachedSubtitleTracks = emptyList()
     cachedMediaDetails = null
@@ -1136,7 +1239,7 @@ object VideoPlaybackEngine {
     backgroundPlayEnabled = false
     abLoopStartMs = null
     abLoopEndMs = null
-    externalSubtitleConfigs = emptyList()
+    cancelAndClearExternalSubtitles()
     cachedAudioTracks = emptyList()
     cachedSubtitleTracks = emptyList()
     cachedMediaDetails = null
@@ -1504,6 +1607,37 @@ object VideoPlaybackEngine {
             )
           }
         }
+      }
+    }
+
+    val wantedId = pendingExternalSubtitleId
+    val wantedLabel = pendingExternalSubtitleLabel
+    if (!subtitlesDisabled && (wantedId != null || wantedLabel != null)) {
+      var matchById: Pair<Tracks.Group, Int>? = null
+      var matchByLabel: Pair<Tracks.Group, Int>? = null
+      for (group in groups) {
+        if (group.type != C.TRACK_TYPE_TEXT) continue
+        for (i in 0 until group.length) {
+          val fmt = group.getTrackFormat(i)
+          if (wantedId != null && (fmt.id == wantedId || fmt.id?.endsWith(":$wantedId") == true)) {
+            matchById = group to i
+          }
+          if (wantedLabel != null && fmt.label == wantedLabel) {
+            matchByLabel = group to i
+          }
+        }
+      }
+      val resolvedMatch = matchById ?: matchByLabel
+      if (resolvedMatch != null) {
+        // Clear pending targets before applying override to prevent recursive onTracksChanged loops.
+        pendingExternalSubtitleId = null
+        pendingExternalSubtitleLabel = null
+        val (targetGroup, targetTrackIdx) = resolvedMatch
+        p.trackSelectionParameters = p.trackSelectionParameters
+          .buildUpon()
+          .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+          .setOverrideForType(TrackSelectionOverride(targetGroup.mediaTrackGroup, targetTrackIdx))
+          .build()
       }
     }
 

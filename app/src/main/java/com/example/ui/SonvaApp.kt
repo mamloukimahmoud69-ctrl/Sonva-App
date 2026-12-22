@@ -282,14 +282,26 @@ fun SonvaApp(
   }
 
   LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-    com.example.playback.VideoPlaybackEngine.flushPlaybackPosition(appContext)
+    VideoPlaybackEngine.flushPlaybackPosition(appContext)
     libraryVm.videoController.onActivityStopped()
     val currentEntry = navController.currentBackStackEntry
     val currentHiddenRoute = currentEntry?.destination?.hasRoute<VideoPlayerRoute>() == true &&
       runCatching { currentEntry.toRoute<VideoPlayerRoute>().fromHiddenVault }.getOrDefault(false)
-    val isHiddenSession = currentHiddenRoute || com.example.playback.VideoPlaybackEngine.isCurrentSessionHiddenVault()
-    if (isHiddenSession && com.example.playback.VideoPlaybackEngine.hasActiveSessionOrPlayer()) {
-      playerVm.stopVideoSession()
+    val isHiddenSession = currentHiddenRoute || VideoPlaybackEngine.isCurrentSessionHiddenVault()
+    val isInPipMode = appContext.findActivity()?.let { act ->
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && act.isInPictureInPictureMode
+    } == true
+    when (
+      resolveVideoOnStopAction(
+        isHiddenSession = isHiddenSession,
+        hasActiveSessionOrPlayer = VideoPlaybackEngine.hasActiveSessionOrPlayer(),
+        backgroundPlayEnabled = VideoPlaybackEngine.state.value.backgroundPlayEnabled,
+        isInPictureInPictureMode = isInPipMode,
+      )
+    ) {
+      VideoOnStopAction.STOP_AND_RELEASE -> playerVm.stopVideoSession()
+      VideoOnStopAction.PAUSE -> VideoPlaybackEngine.pauseIfPlaying()
+      VideoOnStopAction.NONE -> Unit
     }
   }
 
@@ -1182,9 +1194,11 @@ fun SonvaApp(
           var stopSessionOnDispose by remember(entry.id) { mutableStateOf(false) }
           DisposableEffect(entry.id, route.videoId) {
             onDispose {
-              if (stopSessionOnDispose &&
-                navController.currentDestination?.hasRoute<VideoPlayerRoute>() != true &&
-                !VideoPlaybackEngine.state.value.backgroundPlayEnabled
+              if (
+                shouldStopVideoSessionOnDispose(
+                  stopSessionOnDispose = stopSessionOnDispose,
+                  isStillOnVideoPlayerRoute = navController.currentDestination?.hasRoute<VideoPlayerRoute>() == true,
+                )
               ) {
                 playerVm.stopVideoSession()
               }
@@ -1546,3 +1560,25 @@ internal suspend fun commitReorderAndSync(
 
 internal fun resolvePlaylistQueueSource(isSmart: Boolean): QueueSource =
   if (isSmart) QueueSource.SMART_PLAYLIST else QueueSource.CUSTOM_PLAYLIST
+
+internal enum class VideoOnStopAction {
+  NONE,
+  PAUSE,
+  STOP_AND_RELEASE,
+}
+
+internal fun resolveVideoOnStopAction(
+  isHiddenSession: Boolean,
+  hasActiveSessionOrPlayer: Boolean,
+  backgroundPlayEnabled: Boolean,
+  isInPictureInPictureMode: Boolean,
+): VideoOnStopAction = when {
+  isHiddenSession -> if (hasActiveSessionOrPlayer) VideoOnStopAction.STOP_AND_RELEASE else VideoOnStopAction.NONE
+  backgroundPlayEnabled || isInPictureInPictureMode -> VideoOnStopAction.NONE
+  else -> VideoOnStopAction.PAUSE
+}
+
+internal fun shouldStopVideoSessionOnDispose(
+  stopSessionOnDispose: Boolean,
+  isStillOnVideoPlayerRoute: Boolean,
+): Boolean = stopSessionOnDispose && !isStillOnVideoPlayerRoute
