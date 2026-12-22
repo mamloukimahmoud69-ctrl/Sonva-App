@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Sonva</string>
+    <string name="cd_sonva_logo">Logo Sonva</string>
+    <string name="cd_album_art">Pochette d\'album</string>
+    <string name="cd_back">Retour</string>
+    <string name="cd_settings">Paramètres</string>
+    <string name="cd_play_pause">Lire ou mettre en pause</string>
+    <string name="cd_next">Suivant</string>
+    <string name="cd_previous">Précédent</string>
+    <string name="cd_favorite">Favori</string>
+    <string name="cd_shuffle">Lecture aléatoire</string>
+    <string name="cd_repeat">Répéter</string>
+    <string name="cd_equalizer">Égaliseur</string>
+    <string name="cd_cutter">Découpe audio</string>
+    <string name="cd_queue">File d\'attente</string>
+    <string name="cd_search">Rechercher</string>
+    <string name="cd_lyrics">Paroles</string>
+    <string name="cd_add_to_playlist">Ajouter à une liste</string>
+    <string name="cd_video_thumbnail">Miniature vidéo</string>
+    <string name="cd_video_sort_manage">Trier et gérer</string>
+    <string name="cd_video_view_switch">Changer l\'affichage</string>
+    <string name="cd_hidden_videos">Vidéos masquées</string>
+    <string name="cd_select_videos">Sélectionner des vidéos</string>
+    <string name="cd_lock_vault">Verrouiller le coffre</string>
+    <string name="cd_video_options">Options vidéo</string>
+    <string name="notification_channel_audio">Lecture audio</string>
+    <string name="notification_channel_video">Lecture vidéo</string>
+    <string name="media_action_favorite">Favoris</string>
+    <string name="media_action_repeat">Répétition</string>
+</resources>

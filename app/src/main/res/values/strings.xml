@@ -1,0 +1,30 @@
+<resources>
+    <string name="app_name">Sonva</string>
+    <string name="cd_sonva_logo">Sonva logo</string>
+    <string name="cd_album_art">Album art</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_next">Next</string>
+    <string name="cd_previous">Previous</string>
+    <string name="cd_favorite">Favorite</string>
+    <string name="cd_shuffle">Shuffle</string>
+    <string name="cd_repeat">Repeat</string>
+    <string name="cd_equalizer">Equalizer</string>
+    <string name="cd_cutter">Audio cutter</string>
+    <string name="cd_queue">Up next queue</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_lyrics">Lyrics</string>
+    <string name="cd_add_to_playlist">Add to playlist</string>
+    <string name="cd_video_thumbnail">Video thumbnail</string>
+    <string name="cd_video_sort_manage">Sort and manage</string>
+    <string name="cd_video_view_switch">Switch view layout</string>
+    <string name="cd_hidden_videos">Hidden videos</string>
+    <string name="cd_select_videos">Select videos</string>
+    <string name="cd_lock_vault">Lock vault</string>
+    <string name="cd_video_options">Video options</string>
+    <string name="notification_channel_audio">Audio Playback</string>
+    <string name="notification_channel_video">Video Playback</string>
+    <string name="media_action_favorite">Favorite</string>
+    <string name="media_action_repeat">Repeat</string>
+</resources>

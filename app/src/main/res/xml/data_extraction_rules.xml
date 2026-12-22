@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   SONVA Android 12+ (API 31+) Data Extraction Rules.
+   Excludes Keystore-bound Hidden Vault security material (`datastore/sonva_prefs.preferences_pb`),
+   Hidden Vault video identities, Aura/Echo behavioral telemetry, local playback queue/caches,
+   and WorkManager state from BOTH cloud backup and device-to-device transfer while preserving
+   safe non-sensitive restore for audio profiles (`sonva_pegel.db`) and user visuals.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="sonva_media_cache" />
+        <exclude domain="database" path="sonva_aura.db" />
+        <exclude domain="database" path="sonva_aura.db-wal" />
+        <exclude domain="database" path="sonva_aura.db-shm" />
+        <exclude domain="database" path="sonva_aura.db-journal" />
+        <exclude domain="database" path="androidx.work.workdb" />
+        <exclude domain="database" path="androidx.work.workdb-wal" />
+        <exclude domain="database" path="androidx.work.workdb-shm" />
+        <exclude domain="database" path="androidx.work.workdb-journal" />
+        <exclude domain="sharedpref" path="sonva_echo_adaptive_v1.xml" />
+        <exclude domain="sharedpref" path="media_prefs.xml" />
+        <exclude domain="sharedpref" path="sonva_audio_baseline_v1.xml" />
+        <exclude domain="sharedpref" path="sonva_thumb_sigs_v1.xml" />
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="datastore" />
+        <exclude domain="file" path="sonva_media_cache" />
+        <exclude domain="database" path="sonva_aura.db" />
+        <exclude domain="database" path="sonva_aura.db-wal" />
+        <exclude domain="database" path="sonva_aura.db-shm" />
+        <exclude domain="database" path="sonva_aura.db-journal" />
+        <exclude domain="database" path="androidx.work.workdb" />
+        <exclude domain="database" path="androidx.work.workdb-wal" />
+        <exclude domain="database" path="androidx.work.workdb-shm" />
+        <exclude domain="database" path="androidx.work.workdb-journal" />
+        <exclude domain="sharedpref" path="sonva_echo_adaptive_v1.xml" />
+        <exclude domain="sharedpref" path="media_prefs.xml" />
+        <exclude domain="sharedpref" path="sonva_audio_baseline_v1.xml" />
+        <exclude domain="sharedpref" path="sonva_thumb_sigs_v1.xml" />
+        <exclude domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    </device-transfer>
+</data-extraction-rules>
